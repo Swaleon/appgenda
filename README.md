@@ -5,6 +5,12 @@ entrenamientos, ocio y cuentas en una sola app.
 
 **[Descargar el APK](../../releases/latest)**
 
+<p align="center">
+  <img src="docs/screenshots/entrenamiento.png" alt="Entrenamiento: estado muscular sobre el modelo 3D del cuerpo" width="240">
+  <img src="docs/screenshots/ocio.png" alt="Ocio: ranking de películas con carátulas y valoraciones" width="240">
+  <img src="docs/screenshots/notas.png" alt="Notas de texto y de voz" width="240">
+</p>
+
 ## Funciones
 
 - **Agenda**: calendario, eventos, medicamentos y recordatorios con notificaciones locales.
