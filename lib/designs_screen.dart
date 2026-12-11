@@ -351,13 +351,22 @@ class _DesignEditorScreenState extends State<DesignEditorScreen> {
 /// Convierte los ejercicios de una sesión en un plan (para «Guardar como mi entrenamiento»).
 List<PlanItem> planFromLog(WorkoutLog log) => [
       for (final e in log.exercises)
-        if (e.sets.isNotEmpty)
+        if (e.sets.isNotEmpty && e.isIntervals)
+          PlanItem(
+            exId: e.exId,
+            sets: e.sets.length,
+            km: e.cardioMode == 'dist' ? e.sets.first.km : null,
+            seconds: e.cardioMode == 'time' ? e.sets.first.seconds : null,
+            rest: e.rest,
+          )
+        else if (e.sets.isNotEmpty)
           PlanItem(
             exId: e.exId,
             sets: e.sets.length,
             reps: e.sets.first.reps ?? 10,
             weight: e.sets.first.weight,
             seconds: e.sets.first.seconds,
+            km: e.sets.first.km,
             rest: e.rest,
           ),
     ];

@@ -29,7 +29,9 @@ class MediaDraft {
   int genres;
   String note; // descripción breve (no es sinopsis)
   List<String> others; // otros títulos en castellano
+  int pages;
   MediaDraft({
+    this.pages = 0,
     this.others = const [],
     this.qid = 0,
     this.genres = 0,
@@ -53,6 +55,7 @@ class MediaDraft {
         qid: e.qid,
         genres: e.genres,
         others: e.others,
+        pages: e.pages,
         source: 'catalog',
       );
 
@@ -159,6 +162,7 @@ class _AddSheetState extends State<_AddSheet> {
       synopsisSource: d.synopsis.isNotEmpty ? (d.source == 'online' ? 'internet' : '') : (_info?.source ?? ''),
       source: d.source,
       qid: d.qid,
+      pages: d.pages,
       genres: d.genres != 0 ? d.genres : (_info?.genres ?? 0),
       finished: _status == MediaStatus.terminado ? DateTime.now() : null,
     );

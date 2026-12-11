@@ -9,6 +9,7 @@ import 'body3d.dart';
 import 'body_viewer.dart';
 import 'designs_screen.dart';
 import 'goals_screen.dart';
+import 'cardio.dart';
 import 'charts.dart';
 import 'exercise_library.dart';
 import 'models.dart';
@@ -620,7 +621,11 @@ class LogDetailScreen extends StatelessWidget {
         Metric.pesoReps => '${s.weight == null ? 'Sin peso' : '${fmtNum(s.weight!)} kg'} × ${s.reps ?? 0}',
         Metric.reps => '${s.reps ?? 0} repeticiones',
         Metric.tiempo => fmtSecs(s.seconds ?? 0),
-        Metric.cardio => '${((s.seconds ?? 0) / 60).round()} min${(s.km ?? 0) > 0 ? ' · ${fmtNum(s.km!)} km' : ''}',
+        Metric.cardio => [
+            if ((s.seconds ?? 0) > 0) fmtDuration(s.seconds!),
+            if ((s.km ?? 0) > 0) fmtDistance(s.km!),
+            if (cardioTotals([s]).pace != null) fmtPace(cardioTotals([s]).pace!),
+          ].join(' · '),
       };
 
   @override

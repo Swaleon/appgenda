@@ -79,7 +79,12 @@ class MediaInfoService {
   String? known(int qid) => _thumbs[qid];
 
   /// Ruta local de la carátula del título [qid] (la descarga si hace falta).
-  Future<String?> thumb(int qid, MediaKind kind) {
+  /// Título y autor de los libros pedidos (para buscar la portada en Open Library si
+  /// Wikipedia no tiene imagen).
+  final Map<int, (String, String)> _bookInfo = {};
+
+  Future<String?> thumb(int qid, MediaKind kind, {String title = '', String author = ''}) {
+    if (kind == MediaKind.libro && title.isNotEmpty) _bookInfo[qid] = (title, author);
     if (qid <= 0) return Future.value(null);
     if (_thumbs.containsKey(qid)) return Future.value(_thumbs[qid]);
     final p = _pending[qid];
@@ -142,6 +147,14 @@ class MediaInfoService {
             if (!urls.containsKey(q) && _links[q]?.$1 != null) _links[q]!.$1!: q
         };
         if (es.isNotEmpty) urls.addAll(await _pageImages('es', es));
+        // libros sin imagen en Wikipedia: portada de Open Library
+        await Future.wait([
+          for (final q in rest)
+            if (!urls.containsKey(q) && batch[q] == MediaKind.libro && _bookInfo[q] != null)
+              _openLibraryCover(_bookInfo[q]!.$1, _bookInfo[q]!.$2).then((u) {
+                if (u != null) urls[q] = u;
+              }).catchError((_) {}),
+        ]);
       }
     } catch (_) {
       // sin conexión o servicio caído: se reintentará dentro de un rato
@@ -251,6 +264,20 @@ class MediaInfoService {
       if (q != null) out[q] = src;
     }
     return out;
+  }
+
+  Future<String?> _openLibraryCover(String title, String author) async {
+    final j = jsonDecode(await _fetch(Uri.https('openlibrary.org', '/search.json', {
+      'title': title,
+      if (author.isNotEmpty) 'author': author,
+      'limit': '3',
+      'fields': 'cover_i',
+    }))) as Map<String, dynamic>;
+    for (final d in (j['docs'] as List? ?? const [])) {
+      final c = (d as Map)['cover_i'];
+      if (c != null) return 'https://covers.openlibrary.org/b/id/$c-M.jpg';
+    }
+    return null;
   }
 
   Future<Map<String, dynamic>?> _tmdbFind(int qid, String key) async {
@@ -400,7 +427,7 @@ Future<bool> enrichMedia(Store store, MediaItem m, {Catalog? catalog}) async {
     }
     final svc = MediaInfoService.instance..tmdbKey = store.tmdbKey;
     if (m.cover == null) {
-      final path = await svc.thumb(m.qid, m.kind);
+      final path = await svc.thumb(m.qid, m.kind, title: m.altTitle.isNotEmpty ? m.altTitle : m.title, author: m.creator);
       if (path != null) {
         try {
           final name = await store.saveCover(m.id, await File(path).readAsBytes());

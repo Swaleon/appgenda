@@ -2,13 +2,14 @@ import 'dart:async';
 
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:intl/intl.dart' show DateFormat;
+import 'package:intl/intl.dart' show DateFormat, NumberFormat;
 
 import 'catalog.dart';
 import 'genres.dart';
 import 'media.dart';
 import 'media_info.dart';
 import 'ocio_add.dart';
+import 'media_import.dart';
 import 'ocio_settings.dart';
 import 'ocio_widgets.dart';
 import 'store.dart';
@@ -74,6 +75,11 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
   String? _from;
   int _genre = 0; // máscara de un género (0 = todos)
   String? _with; // filtro «visto con»: null todos, '' a solas, o un nombre
+  String? _list; // filtro por lista importada
+  bool _onlyStarred = false;
+  bool _searching = false;
+  String _q = '';
+  final _qCtrl = TextEditingController();
   final _inner = PageController();
   int _page = 0;
   bool _backfilled = false;
@@ -115,6 +121,10 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
             (_kind == null || m.kind == _kind) &&
             (_from == null || m.recommendedBy.trim() == _from) &&
             (_genre == 0 || m.genres & _genre != 0) &&
+            (_list == null || m.list == _list) &&
+            (!_onlyStarred || m.starred) &&
+            (_q.isEmpty ||
+                normalizeText('${m.title} ${m.altTitle} ${m.creator} ${m.tag} ${m.year ?? ''}').contains(normalizeText(_q))) &&
             (_with == null ||
                 (_with!.isEmpty
                     ? m.company == 1
@@ -127,6 +137,8 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
         l.sort((a, b) => b.rating != a.rating ? b.rating.compareTo(a.rating) : byRecent(a, b));
       case 2:
         l.sort((a, b) => normalizeText(a.title).compareTo(normalizeText(b.title)));
+      case 3:
+        l.sort((a, b) => a.starred != b.starred ? (a.starred ? -1 : 1) : byRecent(a, b));
       default:
         l.sort(byRecent);
     }
@@ -203,6 +215,7 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
     final total = store.media.length;
     final names = store.recommenders;
     final companions = store.companions;
+    final importedLists = <String>{for (final m in store.media) if (m.list.isNotEmpty) m.list}.toList()..sort();
     const tabNames = ['Pendientes', 'En curso', 'Terminados', 'Ranking'];
     var genresUsed = 0;
     for (final m in store.media) {
@@ -245,15 +258,37 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
                   ),
               ]),
             ),
+            IconButton(
+              tooltip: 'Buscar en mi lista',
+              icon: Icon(_searching ? Icons.search_off : Icons.search),
+              onPressed: () => setState(() {
+                _searching = !_searching;
+                if (!_searching) {
+                  _q = '';
+                  _qCtrl.clear();
+                }
+              }),
+            ),
             PopupMenuButton<String>(
               tooltip: 'Ordenar y filtrar',
               icon: Badge(
-                isLabelVisible: _from != null || _sort != 0 || _genre != 0 || _with != null,
+                isLabelVisible:
+                    _from != null || _sort != 0 || _genre != 0 || _with != null || _list != null || _onlyStarred,
                 smallSize: 8,
                 child: const Icon(Icons.tune),
               ),
               onSelected: (v) => setState(() {
-                if (v.startsWith('s')) _sort = int.parse(v.substring(1));
+                if (v == 'import') {
+                  WidgetsBinding.instance.addPostFrameCallback((_) => showImportSheet(context, store));
+                  return;
+                }
+                if (v == 'star') {
+                  _onlyStarred = !_onlyStarred;
+                  return;
+                }
+                if (v == 'l') _list = null;
+                if (v.startsWith('l:')) _list = v.substring(2);
+                if (v.startsWith('s') && v != 'star') _sort = int.parse(v.substring(1));
                 if (v == 'all') _from = null;
                 if (v.startsWith('r:')) _from = v.substring(2);
                 if (v == 'g') _genre = 0;
@@ -263,10 +298,29 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
                 if (v.startsWith('g:')) _genre = 1 << int.parse(v.substring(2));
               }),
               itemBuilder: (_) => [
+                const PopupMenuItem(
+                    value: 'import',
+                    child: ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: Icon(Icons.playlist_add),
+                        title: Text('Importar una lista…'))),
+                const PopupMenuDivider(),
                 const PopupMenuItem(enabled: false, child: Text('Ordenar por')),
                 CheckedPopupMenuItem(value: 's0', checked: _sort == 0, child: const Text('Más recientes')),
                 CheckedPopupMenuItem(value: 's1', checked: _sort == 1, child: const Text('Mejor nota')),
                 CheckedPopupMenuItem(value: 's2', checked: _sort == 2, child: const Text('Título (A-Z)')),
+                if (store.media.any((m) => m.starred)) ...[
+                  CheckedPopupMenuItem(value: 's3', checked: _sort == 3, child: const Text('Marcadas primero')),
+                  const PopupMenuDivider(),
+                  CheckedPopupMenuItem(value: 'star', checked: _onlyStarred, child: const Text('Solo las marcadas ★')),
+                ],
+                if (importedLists.isNotEmpty) ...[
+                  const PopupMenuDivider(),
+                  const PopupMenuItem(enabled: false, child: Text('Lista')),
+                  CheckedPopupMenuItem(value: 'l', checked: _list == null, child: const Text('Todas')),
+                  for (final n in importedLists) CheckedPopupMenuItem(value: 'l:$n', checked: _list == n, child: Text(n)),
+                ],
                 if (names.isNotEmpty) ...[
                   const PopupMenuDivider(),
                   const PopupMenuItem(enabled: false, child: Text('Recomendado por')),
@@ -294,6 +348,48 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
             ),
           ]),
         ),
+        if (_searching)
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 4, 12, 4),
+            child: TextField(
+              controller: _qCtrl,
+              autofocus: true,
+              onChanged: (v) => setState(() => _q = v.trim()),
+              decoration: InputDecoration(
+                hintText: 'Buscar en mi lista (título, director, año, categoría…)',
+                prefixIcon: const Icon(Icons.search),
+                isDense: true,
+                suffixIcon: _q.isEmpty
+                    ? null
+                    : IconButton(
+                        icon: const Icon(Icons.clear),
+                        onPressed: () => setState(() {
+                              _q = '';
+                              _qCtrl.clear();
+                            })),
+              ),
+            ),
+          ),
+        if (_list != null || _onlyStarred)
+          Padding(
+            padding: const EdgeInsets.only(left: 12, bottom: 2),
+            child: Wrap(spacing: 6, children: [
+              if (_list != null)
+                InputChip(
+                  label: Text(_list!),
+                  avatar: const Icon(Icons.list_alt, size: 16),
+                  visualDensity: VisualDensity.compact,
+                  onDeleted: () => setState(() => _list = null),
+                ),
+              if (_onlyStarred)
+                InputChip(
+                  label: const Text('Marcadas'),
+                  avatar: const Icon(Icons.star, size: 16),
+                  visualDensity: VisualDensity.compact,
+                  onDeleted: () => setState(() => _onlyStarred = false),
+                ),
+            ]),
+          ),
         if (_with != null)
           Padding(
             padding: const EdgeInsets.only(left: 12, bottom: 2),
@@ -441,10 +537,34 @@ class _StatusList extends StatelessWidget {
         ],
       );
     }
+    // resumen de lectura del año (en Terminados)
+    final year = DateTime.now().year;
+    final booksYear = status == MediaStatus.terminado
+        ? items.where((m) => m.kind == MediaKind.libro && (m.finished ?? m.added).year == year).toList()
+        : const <MediaItem>[];
+    final pagesYear = booksYear.fold(0, (a, m) => a + m.pages);
+    final header = booksYear.isEmpty ? 0 : 1;
     return ListView.builder(
       padding: const EdgeInsets.only(top: 6, bottom: 96),
-      itemCount: items.length,
-      itemBuilder: (c, i) {
+      itemCount: items.length + header,
+      itemBuilder: (c, j) {
+        if (header == 1 && j == 0) {
+          return Padding(
+            padding: const EdgeInsets.fromLTRB(16, 2, 16, 6),
+            child: Row(children: [
+              Icon(Icons.auto_stories_outlined, size: 18, color: cs.tertiary),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(
+                  'En $year has leído ${booksYear.length} ${booksYear.length == 1 ? 'libro' : 'libros'}'
+                  '${pagesYear > 0 ? ' · ${NumberFormat.decimalPattern('es').format(pagesYear)} páginas' : ''}',
+                  style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant),
+                ),
+              ),
+            ]),
+          );
+        }
+        final i = j - header;
         final m = items[i];
         return MediaCard(
           key: ValueKey(m.id),
@@ -883,6 +1003,13 @@ class _MediaDetailScreenState extends State<MediaDetailScreen> {
             },
           ),
         ],
+        if (isBook && item.status != MediaStatus.pendiente) ...[
+          const SizedBox(height: 14),
+          _PageProgress(item: item, onChanged: () {
+            setState(() {});
+            store.saveMedia(item);
+          }),
+        ],
         if (item.status == MediaStatus.enCurso) ...[
           const SizedBox(height: 12),
           TextField(
@@ -936,6 +1063,88 @@ class _MediaDetailScreenState extends State<MediaDetailScreen> {
         Text('Apuntado el ${fmt.format(item.added)}', style: TextStyle(fontSize: 12, color: cs.outline)),
       ]),
     );
+  }
+}
+
+/// Páginas de un libro: total y por cuál vas, con barra y botones rápidos.
+class _PageProgress extends StatefulWidget {
+  final MediaItem item;
+  final VoidCallback onChanged;
+  const _PageProgress({required this.item, required this.onChanged});
+  @override
+  State<_PageProgress> createState() => _PageProgressState();
+}
+
+class _PageProgressState extends State<_PageProgress> {
+  MediaItem get m => widget.item;
+  late final _total = TextEditingController(text: m.pages > 0 ? '${m.pages}' : '');
+  late final _page = TextEditingController(text: m.page > 0 ? '${m.page}' : '');
+
+  @override
+  void dispose() {
+    _total.dispose();
+    _page.dispose();
+    super.dispose();
+  }
+
+  void _set({int? page, int? total}) {
+    if (total != null) m.pages = total;
+    if (page != null) {
+      m.page = m.pages > 0 ? page.clamp(0, m.pages) : page;
+      _page.text = m.page > 0 ? '${m.page}' : '';
+    }
+    widget.onChanged();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final f = m.readFraction;
+    final reading = m.status == MediaStatus.enCurso;
+    return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+      Row(children: [
+        if (reading) ...[
+          Expanded(
+            child: TextField(
+              controller: _page,
+              keyboardType: TextInputType.number,
+              inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+              onChanged: (v) => _set(page: int.tryParse(v) ?? 0),
+              decoration: const InputDecoration(labelText: 'Voy por la página', prefixIcon: Icon(Icons.bookmark_outline)),
+            ),
+          ),
+          const SizedBox(width: 10),
+        ],
+        Expanded(
+          child: TextField(
+            controller: _total,
+            keyboardType: TextInputType.number,
+            inputFormatters: [FilteringTextInputFormatter.digitsOnly],
+            onChanged: (v) => _set(total: int.tryParse(v) ?? 0),
+            decoration: const InputDecoration(labelText: 'Páginas del libro', prefixIcon: Icon(Icons.menu_book_outlined)),
+          ),
+        ),
+      ]),
+      if (reading) ...[
+        const SizedBox(height: 8),
+        if (f != null)
+          Row(children: [
+            Expanded(child: LinearProgressIndicator(value: f, minHeight: 8, borderRadius: BorderRadius.circular(4))),
+            const SizedBox(width: 10),
+            Text('${(f * 100).round()} %', style: TextStyle(fontWeight: FontWeight.bold, color: cs.primary)),
+          ]),
+        Wrap(spacing: 6, children: [
+          for (final n in const [10, 25, 50])
+            ActionChip(
+              label: Text('+$n págs.'),
+              visualDensity: VisualDensity.compact,
+              onPressed: () => setState(() => _set(page: m.page + n)),
+            ),
+        ]),
+        if (f != null && m.page < m.pages)
+          Text('Te quedan ${m.pages - m.page} páginas.', style: TextStyle(fontSize: 12, color: cs.outline)),
+      ],
+    ]);
   }
 }
 

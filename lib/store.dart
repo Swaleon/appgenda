@@ -133,6 +133,21 @@ class Store extends ChangeNotifier {
     await _commit(reschedule: false);
   }
 
+  /// Guarda muchos títulos de una vez (al importar una lista): una sola escritura.
+  Future<void> saveMediaBatch(List<MediaItem> list) async {
+    if (list.isEmpty) return;
+    final byId = {for (var i = 0; i < media.length; i++) media[i].id: i};
+    for (final m in list) {
+      final i = byId[m.id];
+      if (i != null) {
+        media[i] = m;
+      } else {
+        media.add(m);
+      }
+    }
+    await _commit(reschedule: false);
+  }
+
   Future<void> deleteMedia(MediaItem m) async {
     media.removeWhere((x) => x.id == m.id);
     await _commit(reschedule: false);
@@ -356,6 +371,16 @@ class Store extends ChangeNotifier {
   }
 
   int newGoalId() => _nextGoalId++;
+
+  /// Último registro de un ejercicio de cardio (con su modo continua/series).
+  ExerciseLog? lastCardio(String exId) {
+    for (final l in finishedLogs.reversed) {
+      for (final e in l.exercises) {
+        if (e.exId == exId && e.sets.any((s) => s.done)) return e;
+      }
+    }
+    return null;
+  }
 
   // ── Mis entrenamientos (diseñados) ──
   int newDesignId() => _nextDesignId++;

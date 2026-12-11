@@ -285,6 +285,7 @@ class PlanItem {
   double? weight;
   int? seconds; // tiempo por serie (tiempo) o duración total (cardio)
   int rest; // descanso entre series, en segundos
+  double? km; // cardio: distancia total (continua) o de cada serie (series)
 
   PlanItem({
     required this.exId,
@@ -293,6 +294,7 @@ class PlanItem {
     this.weight,
     this.seconds,
     this.rest = 90,
+    this.km,
   });
 
   Map<String, dynamic> toJson() => {
@@ -302,6 +304,7 @@ class PlanItem {
         'weight': weight,
         'secs': seconds,
         'rest': rest,
+        if (km != null) 'km': km,
       };
 
   factory PlanItem.fromJson(Map<String, dynamic> j) => PlanItem(
@@ -311,6 +314,7 @@ class PlanItem {
         weight: (j['weight'] as num?)?.toDouble(),
         seconds: j['secs'] as int?,
         rest: (j['rest'] ?? 90) as int,
+        km: (j['km'] as num?)?.toDouble(),
       );
 }
 
@@ -465,13 +469,18 @@ class ExerciseLog {
   List<SetLog> sets;
   int rest;
   String note;
-  ExerciseLog(this.exId, {List<SetLog>? sets, this.rest = 90, this.note = ''})
+  /// Cardio: '' = continua; 'dist' = series por distancia; 'time' = series por tiempo.
+  String cardioMode;
+  ExerciseLog(this.exId, {List<SetLog>? sets, this.rest = 90, this.note = '', this.cardioMode = ''})
       : sets = sets ?? [];
+
+  bool get isIntervals => cardioMode.isNotEmpty;
 
   Map<String, dynamic> toJson() => {
         'ex': exId,
         'rest': rest,
         'note': note,
+        if (cardioMode.isNotEmpty) 'cm': cardioMode,
         'sets': sets.map((s) => s.toJson()).toList(),
       };
 
@@ -479,6 +488,7 @@ class ExerciseLog {
         j['ex'] as String,
         rest: (j['rest'] ?? 90) as int,
         note: (j['note'] ?? '') as String,
+        cardioMode: (j['cm'] ?? '') as String,
         sets: [
           for (final s in j['sets'] as List)
             SetLog.fromJson(s as Map<String, dynamic>)
@@ -575,15 +585,33 @@ const goalTypeNames = {
   GoalType.minutesPerWeek: 'Minutos por semana',
   GoalType.exerciseMark: 'Marca en un ejercicio',
   GoalType.bodyWeight: 'Peso corporal',
-  GoalType.cardioDistance: 'Distancia acumulada',
+  GoalType.cardioDistance: 'Kilómetros acumulados',
 };
+
+/// Qué se mide en una meta de un ejercicio de cardio.
+const cardioMeasures = {
+  'km': 'Distancia en una sesión',
+  'min': 'Tiempo seguido',
+  'pace': 'Ritmo',
+  'time': 'Tiempo en una distancia',
+};
+
+const cardioMeasureHints = {
+  'km': 'Ej.: correr 10 km en una sesión. Cuenta la distancia total de ese ejercicio en el día.',
+  'min': 'Ej.: aguantar 45 minutos seguidos. Cuenta el tiempo total de ese ejercicio en el día.',
+  'pace': 'Ej.: bajar de 5:30 min por km. Necesita sesiones con tiempo y distancia. Cuanto más bajo, mejor.',
+  'time': 'Ej.: hacer 5 km en menos de 25:00. Cuenta las sesiones en las que hiciste al menos esa distancia.',
+};
+
+/// ¿En esta medida es mejor un valor más bajo? (ritmo y tiempo en una distancia)
+bool lowerIsBetter(String measure) => measure == 'pace' || measure == 'time';
 
 const goalTypeHints = {
   GoalType.sessionsPerWeek: 'Ej.: entrenar 4 días a la semana',
-  GoalType.minutesPerWeek: 'Ej.: 150 min de actividad semanales',
+  GoalType.minutesPerWeek: 'Ej.: 150 min de entrenamiento a la semana (de cualquier tipo: fuerza, cardio, yoga…)',
   GoalType.exerciseMark: 'Ej.: llegar a 100 kg en press de banca',
   GoalType.bodyWeight: 'Ej.: bajar a 70 kg o subir a 80 kg',
-  GoalType.cardioDistance: 'Ej.: correr 100 km en total',
+  GoalType.cardioDistance: 'Ej.: sumar 100 km entre todas tus sesiones de cardio (correr, bici, caminar…) desde hoy',
 };
 
 const goalTypeIcons = {
@@ -603,6 +631,10 @@ class Goal {
   DateTime start;
   DateTime? deadline;
   String? exId;
+  /// Metas de cardio de un ejercicio: 'km', 'min', 'pace' (s/km) o 'time' (s en [dist] km).
+  /// Vacío en las metas antiguas.
+  String measure;
+  double? dist;
 
   Goal({
     required this.id,
@@ -613,6 +645,8 @@ class Goal {
     DateTime? start,
     this.deadline,
     this.exId,
+    this.measure = '',
+    this.dist,
   }) : start = start ?? DateTime.now();
 
   Map<String, dynamic> toJson() => {
@@ -624,6 +658,8 @@ class Goal {
         'start': dayKey(start),
         'deadline': deadline == null ? null : dayKey(deadline!),
         'ex': exId,
+        if (measure.isNotEmpty) 'measure': measure,
+        if (dist != null) 'dist': dist,
       };
 
   factory Goal.fromJson(Map<String, dynamic> j) => Goal(
@@ -635,6 +671,8 @@ class Goal {
         start: DateTime.parse(j['start'] as String),
         deadline: j['deadline'] == null ? null : DateTime.parse(j['deadline'] as String),
         exId: j['ex'] as String?,
+        measure: (j['measure'] ?? '') as String,
+        dist: (j['dist'] as num?)?.toDouble(),
       );
 }
 

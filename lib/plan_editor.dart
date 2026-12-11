@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 
+import 'cardio.dart';
 import 'exercise_library.dart';
 import 'store.dart';
 import 'workout.dart';
@@ -108,6 +109,10 @@ class _PlanEditorState extends State<PlanEditor> {
 
   Future<void> _edit(PlanItem p) async {
     final d = store.exercise(p.exId);
+    if (d.isCardio) {
+      if (await editCardioPlan(context, p, d.name)) _changed();
+      return;
+    }
     final weight = TextEditingController(text: p.weight == null ? '' : fmtNum(p.weight!));
     final secs = TextEditingController(
         text: p.seconds == null
@@ -208,7 +213,7 @@ class _PlanEditorState extends State<PlanEditor> {
   }
 
   String _summary(PlanItem p, ExerciseDef d) {
-    if (d.isCardio) return p.seconds == null ? 'Cardio' : '${(p.seconds! / 60).round()} min';
+    if (d.isCardio) return cardioPlanSummary(p);
     final parts = <String>[
       switch (d.metric) {
         Metric.tiempo => '${p.sets} × ${fmtSecs(p.seconds ?? 30)}',

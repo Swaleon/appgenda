@@ -195,7 +195,7 @@ class _RemoteCoverState extends State<RemoteCover> {
     _wait = Timer(const Duration(milliseconds: 280), () async {
       svc.tmdbKey = widget.store.tmdbKey;
       final qid = widget.qid;
-      final p = await svc.thumb(qid, widget.kind);
+      final p = await svc.thumb(qid, widget.kind, title: widget.title);
       if (mounted && p != null && qid == widget.qid) setState(() => _path = p);
     });
   }
@@ -336,10 +336,19 @@ class MediaCard extends StatelessWidget {
             const SizedBox(width: 12),
             Expanded(
               child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                Text(m.title,
-                    maxLines: 2,
-                    overflow: TextOverflow.ellipsis,
-                    style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                  Expanded(
+                    child: Text(m.title,
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontWeight: FontWeight.bold, fontSize: 15)),
+                  ),
+                  if (m.starred)
+                    Padding(
+                      padding: const EdgeInsets.only(left: 4),
+                      child: Icon(Icons.star, size: 16, color: Colors.amber.shade700, semanticLabel: 'Marcada'),
+                    ),
+                ]),
                 const SizedBox(height: 2),
                 Row(children: [
                   Icon(kindIconsMedia[m.kind], size: 14, color: color),
@@ -351,10 +360,12 @@ class MediaCard extends StatelessWidget {
                         style: TextStyle(fontSize: 12, color: cs.onSurfaceVariant)),
                   ),
                 ]),
-                if (m.genres != 0)
+                if (m.genres != 0 || m.tag.isNotEmpty)
                   Padding(
                     padding: const EdgeInsets.only(top: 2),
-                    child: Text(genreLabel(m.genres),
+                    child: Text(
+                        [if (m.genres != 0) genreLabel(m.genres), if (m.tag.isNotEmpty && genreLabel(m.genres) != m.tag) m.tag]
+                            .join(' · '),
                         maxLines: 1,
                         overflow: TextOverflow.ellipsis,
                         style: TextStyle(fontSize: 11, color: cs.outline)),
@@ -363,6 +374,21 @@ class MediaCard extends StatelessWidget {
                   Padding(
                     padding: const EdgeInsets.only(top: 4),
                     child: StarRating(value: m.rating, size: 16),
+                  ),
+                if (m.status == MediaStatus.enCurso && m.readFraction != null)
+                  Padding(
+                    padding: const EdgeInsets.only(top: 6),
+                    child: Row(children: [
+                      Expanded(
+                        child: LinearProgressIndicator(
+                          value: m.readFraction,
+                          minHeight: 6,
+                          borderRadius: BorderRadius.circular(3),
+                        ),
+                      ),
+                      const SizedBox(width: 8),
+                      Text('p. ${m.page}/${m.pages}', style: TextStyle(fontSize: 11, color: cs.primary)),
+                    ]),
                   ),
                 if (m.status == MediaStatus.enCurso && m.progress.isNotEmpty)
                   Padding(

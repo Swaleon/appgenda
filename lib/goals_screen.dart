@@ -18,11 +18,20 @@ String goalTitle(Store store, Goal g) {
       return '${fmtNum(g.target)} min por semana';
     case GoalType.exerciseMark:
       final d = store.exercise(g.exId ?? '');
+      if (g.measure.isNotEmpty) {
+        final v = Analysis.cardioText(g.measure, g.target);
+        return switch (g.measure) {
+          'km' => '${d.name}: $v en una sesión',
+          'min' => '${d.name}: $v seguidos',
+          'pace' => '${d.name}: ritmo de $v o menos',
+          _ => '${d.name}: ${fmtNum(g.dist ?? 0)} km en $v o menos',
+        };
+      }
       return '${d.name}: ${fmtNum(g.target)} ${Analysis.markUnit(d)}';
     case GoalType.bodyWeight:
       return 'Llegar a ${fmtNum(g.target)} kg';
     case GoalType.cardioDistance:
-      return 'Recorrer ${fmtNum(g.target)} km';
+      return 'Sumar ${fmtNum(g.target)} km de cardio';
   }
 }
 
@@ -208,8 +217,42 @@ class _GoalEditorState extends State<_GoalEditor> {
       text: widget.store.weights.isEmpty ? '' : fmtNum(widget.store.weights.last.kg));
   String? _exId;
   DateTime? _deadline;
+  late String _measure = widget.goal?.measure.isNotEmpty == true ? widget.goal!.measure : 'km';
+  late final TextEditingController _dist =
+      TextEditingController(text: widget.goal?.dist == null ? '5' : fmtNum(widget.goal!.dist!));
 
   Store get store => widget.store;
+
+  bool get _cardioGoal =>
+      _type == GoalType.exerciseMark && _exId != null && store.exercise(_exId!).isCardio;
+
+  /// Lee el valor del objetivo según la medida: ritmo y tiempos admiten "5:30".
+  double? _targetValue() {
+    final t = _target.text.trim();
+    if (!_cardioGoal) return _num(t);
+    switch (_measure) {
+      case 'pace':
+      case 'time':
+        final s = _dur(t);
+        return s?.toDouble();
+      case 'min':
+        final s = _dur(t);
+        return s == null ? null : s / 60;
+      default:
+        return _num(t);
+    }
+  }
+
+  /// "25" → 25 min (1500 s); "24:30" → 1470 s; "1:05:00" → 3900 s.
+  int? _dur(String t) {
+    if (t.contains(':')) {
+      final p = t.split(':').map((x) => int.tryParse(x.trim())).toList();
+      if (p.any((x) => x == null)) return null;
+      return p.length == 2 ? p[0]! * 60 + p[1]! : (p.length == 3 ? p[0]! * 3600 + p[1]! * 60 + p[2]! : null);
+    }
+    final v = _num(t);
+    return v == null ? null : (v * 60).round();
+  }
 
   @override
   void initState() {
@@ -223,6 +266,7 @@ class _GoalEditorState extends State<_GoalEditor> {
     _target.dispose();
     _title.dispose();
     _current.dispose();
+    _dist.dispose();
     super.dispose();
   }
 
@@ -238,11 +282,22 @@ class _GoalEditorState extends State<_GoalEditor> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(s)));
 
   Future<void> _save() async {
-    final target = _num(_target.text);
-    if (target == null || target <= 0) return _snack('Indica el valor de la meta');
+    if (_type == GoalType.exerciseMark && _exId == null) return _snack('Elige un ejercicio');
+    final target = _targetValue();
+    if (target == null || target <= 0) {
+      return _snack(_cardioGoal && (_measure == 'pace' || _measure == 'time')
+          ? 'Escribe el tiempo como minutos:segundos, por ejemplo 5:30'
+          : 'Indica el valor de la meta');
+    }
+    final dist = _num(_dist.text);
+    if (_cardioGoal && _measure == 'time' && (dist == null || dist <= 0)) {
+      return _snack('Indica la distancia, por ejemplo 5 km');
+    }
     var baseline = 0.0;
-    if (_type == GoalType.exerciseMark) {
-      if (_exId == null) return _snack('Elige un ejercicio');
+    if (_cardioGoal) {
+      // la marca de partida se calcula al ver el progreso (primera sesión medible)
+      baseline = widget.goal != null && widget.goal!.measure == _measure ? widget.goal!.baseline : 0;
+    } else if (_type == GoalType.exerciseMark) {
       final a = Analysis(store);
       final d = store.exercise(_exId!);
       final hist = a.byExercise[_exId] ?? const [];
@@ -268,6 +323,8 @@ class _GoalEditorState extends State<_GoalEditor> {
       start: widget.goal?.start ?? dateOnly(DateTime.now()),
       deadline: (_type == GoalType.sessionsPerWeek || _type == GoalType.minutesPerWeek) ? null : _deadline,
       exId: _type == GoalType.exerciseMark ? _exId : null,
+      measure: _cardioGoal ? _measure : '',
+      dist: _cardioGoal && _measure == 'time' ? dist : null,
     );
     await store.saveGoal(g);
     if (mounted) Navigator.pop(context);
@@ -293,7 +350,11 @@ class _GoalEditorState extends State<_GoalEditor> {
     final suffix = switch (_type) {
       GoalType.sessionsPerWeek => 'sesiones',
       GoalType.minutesPerWeek => 'min',
-      GoalType.exerciseMark => d == null ? '' : Analysis.markUnit(d),
+      GoalType.exerciseMark => d == null
+          ? ''
+          : d.isCardio
+              ? switch (_measure) { 'km' => 'km', 'min' => 'min', 'pace' => 'min:seg por km', _ => 'min:seg' }
+              : Analysis.markUnit(d),
       GoalType.bodyWeight => 'kg',
       GoalType.cardioDistance => 'km',
     };
@@ -338,6 +399,36 @@ class _GoalEditorState extends State<_GoalEditor> {
               trailing: const Icon(Icons.chevron_right),
               onTap: widget.goal != null ? null : _pickExercise,
             ),
+          if (_cardioGoal) ...[
+            const SizedBox(height: 4),
+            const Text('¿Qué quieres mejorar?', style: TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 6),
+            Wrap(spacing: 8, runSpacing: 6, children: [
+              for (final m in cardioMeasures.entries)
+                ChoiceChip(
+                  label: Text(m.value),
+                  selected: _measure == m.key,
+                  onSelected: (_) => setState(() {
+                    _measure = m.key;
+                    _target.clear();
+                  }),
+                ),
+            ]),
+            Padding(
+              padding: const EdgeInsets.only(top: 6, bottom: 12),
+              child: Text(cardioMeasureHints[_measure]!, style: TextStyle(color: cs.outline, fontSize: 12)),
+            ),
+            if (_measure == 'time')
+              Padding(
+                padding: const EdgeInsets.only(bottom: 12),
+                child: TextField(
+                  controller: _dist,
+                  keyboardType: const TextInputType.numberWithOptions(decimal: true),
+                  inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+                  decoration: const InputDecoration(labelText: 'Distancia', suffixText: 'km'),
+                ),
+              ),
+          ],
           if (_type == GoalType.bodyWeight)
             Padding(
               padding: const EdgeInsets.only(bottom: 12),
@@ -350,13 +441,29 @@ class _GoalEditorState extends State<_GoalEditor> {
             ),
           TextField(
             controller: _target,
-            keyboardType: const TextInputType.numberWithOptions(decimal: true),
-            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,]'))],
+            keyboardType: _cardioGoal && _measure != 'km'
+                ? TextInputType.datetime
+                : const TextInputType.numberWithOptions(decimal: true),
+            inputFormatters: [FilteringTextInputFormatter.allow(RegExp(r'[0-9.,:]'))],
             decoration: InputDecoration(
+              helperText: _cardioGoal
+                  ? switch (_measure) {
+                      'km' => 'Por ejemplo 10',
+                      'min' => 'Por ejemplo 45 (minutos)',
+                      'pace' => 'Por ejemplo 5:30',
+                      _ => 'Por ejemplo 25:00',
+                    }
+                  : null,
               labelText: switch (_type) {
+                GoalType.exerciseMark when _cardioGoal => switch (_measure) {
+                    'km' => 'Distancia que quieres alcanzar',
+                    'min' => 'Tiempo que quieres aguantar',
+                    'pace' => 'Ritmo objetivo',
+                    _ => 'Tiempo objetivo para esa distancia',
+                  },
                 GoalType.exerciseMark => 'Marca que quieres alcanzar',
                 GoalType.bodyWeight => 'Peso objetivo',
-                GoalType.cardioDistance => 'Distancia total',
+                GoalType.cardioDistance => 'Kilómetros en total',
                 _ => 'Objetivo semanal',
               },
               suffixText: suffix,

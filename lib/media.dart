@@ -60,6 +60,11 @@ class MediaItem {
   int genres; // máscara de genres.dart
   int company; // 0 = sin indicar, 1 = a solas, 2 = en compañía (películas y series)
   String watchedWith; // nombres separados por comas
+  String list; // lista importada de la que viene (p. ej. «Mis 1000 películas pendientes»)
+  String tag; // etiqueta de esa lista (p. ej. la hoja «Cine español»)
+  bool starred; // marcada como destacada
+  int pages; // libros: páginas totales (0 = no se sabe)
+  int page; // libros: página por la que vas
   DateTime added;
   DateTime? finished;
 
@@ -83,11 +88,19 @@ class MediaItem {
     this.genres = 0,
     this.company = 0,
     this.watchedWith = '',
+    this.list = '',
+    this.tag = '',
+    this.starred = false,
+    this.pages = 0,
+    this.page = 0,
     DateTime? added,
     this.finished,
   }) : added = added ?? DateTime.now();
 
   double get stars => rating / 2;
+
+  /// Progreso de lectura (0..1) si se conocen las páginas.
+  double? get readFraction => kind == MediaKind.libro && pages > 0 ? (page / pages).clamp(0, 1).toDouble() : null;
 
   /// ¿Tiene sentido preguntar con quién? (películas y series)
   bool get canHaveCompany => kind != MediaKind.libro;
@@ -125,6 +138,11 @@ class MediaItem {
         if (genres != 0) 'genres': genres,
         if (company != 0) 'company': company,
         if (watchedWith.isNotEmpty) 'with': watchedWith,
+        if (list.isNotEmpty) 'list': list,
+        if (tag.isNotEmpty) 'tag': tag,
+        if (starred) 'star': true,
+        if (pages > 0) 'pages': pages,
+        if (page > 0) 'page': page,
         'added': added.toIso8601String(),
         'finished': finished?.toIso8601String(),
       };
@@ -149,6 +167,11 @@ class MediaItem {
         genres: (j['genres'] ?? 0) as int,
         company: (j['company'] ?? 0) as int,
         watchedWith: (j['with'] ?? '') as String,
+        list: (j['list'] ?? '') as String,
+        tag: (j['tag'] ?? '') as String,
+        starred: (j['star'] ?? false) as bool,
+        pages: (j['pages'] ?? 0) as int,
+        page: (j['page'] ?? 0) as int,
         added: DateTime.parse(j['added'] as String),
         finished: j['finished'] == null ? null : DateTime.parse(j['finished'] as String),
       );

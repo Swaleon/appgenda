@@ -7,6 +7,7 @@ Formato (una línea por título, ordenadas de más a menos conocidas):
 tipo: f = película, s = serie, b = libro.
 qid: número del elemento de Wikidata (sirve para buscar carátula y sinopsis).
 géneros: máscara de bits según GENRES (en el mismo orden que lib/genres.dart).
+páginas: solo libros, si se conoce (columna 9).
 otros: más títulos en castellano (Wikipedia en español, alias, Latinoamérica) separados
 por «;»; solo sirven para buscar.
 Uso:  python tool/build_catalog.py
@@ -33,7 +34,14 @@ WORKERS = 3
 KINDS = {
     'f': (['Q11424', 'Q202866', 'Q24869', 'Q93204', 'Q226730'], 0, 'P57'),
     's': (['Q5398426', 'Q1259759', 'Q63952888', 'Q117467246'], 1, 'P57'),
-    'b': (['Q7725634', 'Q571', 'Q8261', 'Q277759'], 3, 'P50'),
+    'b': (['Q7725634', 'Q571', 'Q8261', 'Q277759'], 1, 'P50'),
+}
+# clases añadidas después (se listan aparte para aprovechar la caché de las primeras):
+# telefilmes; cuentos, teatro, novela ligera, manga, cómic y series de cómic
+MORE_CLASSES = {
+    'f': ['Q506240'],
+    's': [],
+    'b': ['Q49084', 'Q25379', 'Q747381', 'Q8274', 'Q21198342', 'Q1004', 'Q14406742', 'Q1667921'],
 }
 # franjas de popularidad (para que cada consulta de la lista sea pequeña)
 BANDS = [(200, 10**9), (100, 199), (60, 99), (40, 59), (30, 39), (24, 29), (20, 23),
@@ -138,9 +146,16 @@ LABEL_FILTER = '''FILTER EXISTS { ?item rdfs:label ?lab. FILTER(LANG(?lab) IN ("
 
 
 def list_items(kind):
-    classes, minsl, _ = KINDS[kind]
-    values = ' '.join('wd:' + c for c in classes)
     found = {}
+    base, minsl, _ = KINDS[kind]
+    for classes, suffix in ((base, ''), (MORE_CLASSES[kind], '_m' + h(MORE_CLASSES[kind])[:6])):
+        if classes:
+            _list_classes(kind, classes, minsl, suffix, found)
+    return found
+
+
+def _list_classes(kind, classes, minsl, suffix, found):
+    values = ' '.join('wd:' + c for c in classes)
     for lo, hi in BANDS:
         if lo < minsl:
             lo = minsl
@@ -151,12 +166,11 @@ def list_items(kind):
   VALUES ?cls {{ {values} }}
   ?item wdt:P31 ?cls; wikibase:sitelinks ?sl.
   FILTER(?sl >= {lo} && ?sl <= {hi}) {extra} }}'''
-        name = f'list_{kind}_{lo}_{hi}' + ('_l' if extra else '')
+        name = f'list_{kind}_{lo}_{hi}' + ('_l' if extra else '') + suffix
         rows = cached(name, lambda q=q: [[qid_of(b), int(val(b, 'sl'))] for b in run(q)])
         for qid, sl in rows:
             found[qid] = max(sl, found.get(qid, 0))
-        print(f'{kind} franja {lo}-{hi}: {len(rows)} (total {len(found)})', flush=True)
-    return found
+        print(f'{kind}{suffix} franja {lo}-{hi}: {len(rows)} (total {len(found)})', flush=True)
 
 
 def details(kind, qids):
@@ -258,6 +272,96 @@ def norm(t):
     t = unicodedata.normalize('NFKD', (t or '').lower())
     t = ''.join(ch for ch in t if not unicodedata.combining(ch))
     return ' '.join(re.sub(r'[^a-z0-9]+', ' ', t).split())
+
+
+def pages_of(qids):
+    """Libros: número de páginas (P1104)."""
+    out = {}
+    for c in load_all('pg_b_'):
+        for q in c['ids']:
+            out.setdefault(q, 0)
+        for q, n in c['rows']:
+            out[q] = n
+    todo = [q for q in qids if q not in out]
+
+    def fetch(chunk):
+        values = ' '.join('wd:' + q for q in chunk)
+        q = f'''SELECT ?item (MAX(?p) AS ?n) WHERE {{ VALUES ?item {{ {values} }}
+  ?item wdt:P1104 ?p }} GROUP BY ?item'''
+        rows = []
+        for b in run(q):
+            try:
+                n = int(float(val(b, 'n')))
+                if 10 <= n <= 20000:
+                    rows.append([qid_of(b), n])
+            except Exception:
+                pass
+        return rows
+
+    print(f'b páginas: faltan {len(todo)}', flush=True)
+    for c in chunked('pg', 'b', todo, 400, fetch, 'páginas'):
+        for q in c['ids']:
+            out.setdefault(q, 0)
+        for q, n in c['rows']:
+            out[q] = n
+    return out
+
+
+LATIN = re.compile(r"^[A-Za-z0-9\u00C0-\u024F\s'’.,:;!?¡¿()&\-–—/+#\"«»]+$")
+NATIVE_PREF = ['fr', 'it', 'pt', 'ca', 'de', 'nl', 'sv', 'da', 'nb', 'fi', 'pl', 'cs', 'ro', 'hu', 'tr', 'id',
+               'tl', 'eu', 'gl', 'ja-latn', 'zh-latn-pinyin']
+
+
+def native_titles(kind, qids):
+    """Títulos de los que no tienen nombre en inglés ni castellano: el título original
+    (P1476) o una etiqueta en otro idioma con alfabeto latino, para poder buscarlos."""
+    out = {}
+    for c in load_all(f'nat_{kind}_'):
+        for q in c['ids']:
+            out.setdefault(q, None)
+        for q, t in c['rows']:
+            out[q] = t
+    todo = [q for q in qids if q not in out]
+
+    def fetch(chunk):
+        values = ' '.join('wd:' + q for q in chunk)
+        q = f'''SELECT ?item ?t ?l (LANG(?l) AS ?lang) WHERE {{ VALUES ?item {{ {values} }}
+  {{ ?item wdt:P1476 ?t }} UNION {{ ?item rdfs:label ?l }} }}'''
+        cand = {}
+        for b in run(q):
+            item = qid_of(b)
+            t = val(b, 't')
+            if t:
+                cand.setdefault(item, {})['_t'] = t
+            l = val(b, 'l')
+            if l:
+                cand.setdefault(item, {})[val(b, 'lang')] = l
+        rows = []
+        for item, c in cand.items():
+            pick = None
+            if c.get('_t') and LATIN.match(c['_t']):
+                pick = c['_t']
+            else:
+                for lang in NATIVE_PREF:
+                    if lang in c and LATIN.match(c[lang]):
+                        pick = c[lang]
+                        break
+                if pick is None:
+                    for lang, t in c.items():
+                        if lang != '_t' and LATIN.match(t):
+                            pick = t
+                            break
+            if pick:
+                rows.append([item, pick])
+        return rows
+
+    print(f'{kind} títulos originales: faltan {len(todo)}', flush=True)
+    for c in chunked('nat', kind, todo, 300, fetch, 'títulos originales'):
+        for q in c['ids']:
+            out.setdefault(q, None)
+        for q, t in c['rows']:
+            out[q] = t
+    return out
 
 
 def genre_masks(all_genre_ids):
@@ -366,13 +470,19 @@ def main():
         fill_labels(kind, det, pop, old)
         gens = genres_of(kind, order)
         esn = spanish_names(kind, [q for q in order if pop[q] >= 1])
+        untitled = [q for q in order if det.get(q) and not det[q]['en'] and not det[q]['es']]
+        nat = native_titles(kind, untitled)
+        for q, t in nat.items():
+            if t and q in det:
+                det[q]['en'] = t  # título original (se muestra tal cual)
+        pages = pages_of(order) if kind == 'b' else {}
         for s in gens.values():
             for g in s:
                 all_gen[g] = 1
-        per_kind[kind] = (pop, order, det, gens, esn)
+        per_kind[kind] = (pop, order, det, gens, esn, pages)
     masks = genre_masks(list(all_gen))
     clean = lambda s: (s or '').replace('\t', ' ').replace('\n', ' ').strip()
-    for kind, (pop, order, det, gens, esn) in per_kind.items():
+    for kind, (pop, order, det, gens, esn, pages) in per_kind.items():
         n = 0
         for q in order:
             d = det.get(q)
@@ -407,7 +517,8 @@ def main():
             year = str(int(float(y))) if y else ''
             lines.append((pop[q], int(q[1:]), '\t'.join([
                 kind, year, clean(title), clean(es if en else ''), clean(d['cr']),
-                q[1:], str(m) if m else '', ';'.join(extra)])))
+                q[1:], str(m) if m else '', ';'.join(extra),
+                str(pages[q]) if pages.get(q) else ''])))
             n += 1
         print(f'{kind}: {n} títulos', flush=True)
     lines.sort(key=lambda t: (-t[0], t[1]))
@@ -419,3 +530,5 @@ def main():
 
 if __name__ == '__main__':
     main()
+    sys.stdout.flush()
+    os._exit(0)  # salir sin esperar a hilos o recursos colgados

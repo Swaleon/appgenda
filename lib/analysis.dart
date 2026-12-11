@@ -259,6 +259,46 @@ class Analysis {
     }
   }
 
+  /// Valor de una sesión de cardio según lo que mide la meta (null si no se puede medir).
+  static double? cardioMark(List<SetLog> sets, String measure, double? dist) {
+    final done = sets.where((s) => s.done).toList();
+    if (done.isEmpty) return null;
+    var km = 0.0, secs = 0, kmT = 0.0, secsT = 0;
+    for (final s in done) {
+      km += s.km ?? 0;
+      secs += s.seconds ?? 0;
+      if ((s.km ?? 0) > 0 && (s.seconds ?? 0) > 0) {
+        kmT += s.km!;
+        secsT += s.seconds!;
+      }
+    }
+    switch (measure) {
+      case 'km':
+        return km > 0 ? km : null;
+      case 'min':
+        return secs > 0 ? secs / 60 : null;
+      case 'pace':
+        return kmT > 0 ? secsT / kmT : null;
+      case 'time':
+        if (dist == null || dist <= 0 || kmT < dist * .97) return null;
+        return secsT / kmT * dist; // tiempo equivalente para esa distancia
+    }
+    return null;
+  }
+
+  /// Texto de un valor de cardio: "10,2 km", "45 min", "5:12 /km", "24:30".
+  static String cardioText(String measure, double v) {
+    String dur(int s) => s >= 3600
+        ? '${s ~/ 3600}:${((s % 3600) ~/ 60).toString().padLeft(2, '0')}:${(s % 60).toString().padLeft(2, '0')}'
+        : '${s ~/ 60}:${(s % 60).toString().padLeft(2, '0')}';
+    return switch (measure) {
+      'km' => '${fmtNum(double.parse(v.toStringAsFixed(1))).replaceAll('.', ',')} km',
+      'min' => '${v.round()} min',
+      'pace' => '${dur(v.round())} /km',
+      _ => dur(v.round()),
+    };
+  }
+
   static String markUnit(ExerciseDef d, {bool anyKm = false}) => switch (d.metric) {
         Metric.pesoReps => 'kg',
         Metric.reps => 'reps',
@@ -324,6 +364,52 @@ class Analysis {
           unit: unit,
           done: cur >= g.target,
           bars: bars,
+        );
+      case GoalType.exerciseMark when g.measure.isNotEmpty:
+        // cardio: distancia, tiempo, ritmo o tiempo en una distancia
+        final d = store.exercise(g.exId ?? '');
+        final hist = byExercise[g.exId] ?? const [];
+        final low = lowerIsBetter(g.measure);
+        final pts = <ChartPoint>[
+          for (final s in hist)
+            if (cardioMark(s.sets, g.measure, g.dist) case final v?) ChartPoint(s.date, v),
+        ];
+        final vals = pts.map((p) => p.y);
+        final best = pts.isEmpty ? null : (low ? vals.reduce(min) : vals.reduce(max));
+        final base = g.baseline > 0 ? g.baseline : (pts.isEmpty ? 0.0 : pts.first.y);
+        final done = best != null && (low ? best <= g.target : best >= g.target);
+        double frac;
+        if (best == null) {
+          frac = 0;
+        } else if (low) {
+          frac = base <= g.target ? (done ? 1 : 0) : (base - best) / (base - g.target);
+        } else {
+          frac = g.target <= 0 ? 0 : best / g.target;
+        }
+        final eta = done ? null : _eta(pts, g.target, !low);
+        final what = cardioMeasures[g.measure]!.toLowerCase();
+        return GoalProgress(
+          goal: g,
+          current: best ?? 0,
+          fraction: frac.clamp(0, 1).toDouble(),
+          headline: best == null
+              ? 'Objetivo: ${cardioText(g.measure, g.target)}'
+              : 'Tu mejor: ${cardioText(g.measure, best)} · objetivo: ${cardioText(g.measure, g.target)}',
+          detail: done
+              ? '¡Meta conseguida en ${d.name}!'
+              : best == null
+                  ? switch (g.measure) {
+                      'pace' => 'Registra sesiones de ${d.name} con tiempo y distancia para calcular tu ritmo.',
+                      'time' => 'Registra una sesión de ${d.name} de al menos ${fmtNum(g.dist ?? 0)} km con su tiempo.',
+                      'km' => 'Registra sesiones de ${d.name} con la distancia.',
+                      _ => 'Registra sesiones de ${d.name} con el tiempo.',
+                    }
+                  : _etaText(eta, g.deadline,
+                      pts.length < 3 ? 'Registra al menos 3 sesiones para estimar cuándo llegarás ($what).' : 'Sigue registrando para ver tu evolución.'),
+          unit: switch (g.measure) { 'km' => 'km', 'min' => 'min', 'pace' => '/km', _ => '' },
+          done: done,
+          series: pts,
+          eta: eta,
         );
       case GoalType.exerciseMark:
         final d = store.exercise(g.exId ?? '');

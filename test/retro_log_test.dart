@@ -80,7 +80,7 @@ void main() {
     await t.tap(find.text('Apuntar uno que ya hice'));
     await _settle(t);
     expect(find.text('¿Qué entrenamiento quieres apuntar?'), findsOneWidget);
-    expect(find.text('Ayer'), findsOneWidget);
+    expect(find.text('Ayer'), findsWidgets); // también puede salir en «Tu semana»
     await t.tap(find.text('Pierna').last);
     await _settle(t);
 

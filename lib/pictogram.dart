@@ -411,6 +411,25 @@ Skel _fk(Pose p, Ground g, Pat pat) {
 
 // ═════════════════════ Dibujo ═════════════════════
 
+/// Zonas de la figura que se resaltan según los músculos principales.
+Set<String> bodyRegions(ExerciseDef d) {
+  const legs = {Muscle.cuadriceps, Muscle.isquios, Muscle.gluteos, Muscle.gluteoMedio, Muscle.aductores,
+    Muscle.gemelos, Muscle.soleo, Muscle.flexoresCadera, Muscle.tibial, Muscle.vastoMedial};
+  const arms = {Muscle.biceps, Muscle.triceps, Muscle.antebrazos, Muscle.braquial, Muscle.extensores,
+    Muscle.deltoidesAnt, Muscle.deltoidesLat, Muscle.deltoidesPost, Muscle.manguito};
+  final out = <String>{};
+  for (final m in d.primary) {
+    if (legs.contains(m)) {
+      out.add('legs');
+    } else if (arms.contains(m)) {
+      out.add('arms');
+    } else {
+      out.add('torso');
+    }
+  }
+  return out;
+}
+
 class PictogramPainter extends CustomPainter {
   final String patternId;
   final double t; // 0..1
@@ -418,8 +437,10 @@ class PictogramPainter extends CustomPainter {
   final Color ghost;
   final bool showGhost;
   final String equipment;
+  final Set<String> highlight; // legs, arms, torso
+  final Color? accent;
   PictogramPainter(this.patternId, this.t, this.color,
-      {Color? ghost, this.showGhost = true, this.equipment = ''})
+      {Color? ghost, this.showGhost = true, this.equipment = '', this.highlight = const {}, this.accent})
       : ghost = ghost ?? color.withValues(alpha: .28);
 
   @override
@@ -484,13 +505,17 @@ class PictogramPainter extends CustomPainter {
       canvas.drawPath(path, pa);
     }
 
+    // zonas que trabajan, en color de acento (solo en la figura principal)
+    final hi = equip && accent != null ? highlight : const <String>{};
+    Color col(String region, Color base) => hi.contains(region) ? accent! : base;
+    Color colFar(String region) => hi.contains(region) ? accent!.withValues(alpha: .55) : far;
     // lado lejano
-    seg([k.hip, k.kn2, k.an2, k.toe2], p(far));
-    seg([k.s, k.el2, k.wr2], p(far));
+    seg([k.hip, k.kn2, k.an2, k.toe2], p(colFar('legs')));
+    seg([k.s, k.el2, k.wr2], p(colFar('arms')));
     // tronco y lado cercano
-    seg([k.hip, k.s], p(c, 1.5));
-    seg([k.hip, k.kn, k.an, k.toe], p(c));
-    seg([k.s, k.el, k.wr], p(c));
+    seg([k.hip, k.s], p(col('torso', c), 1.5));
+    seg([k.hip, k.kn, k.an, k.toe], p(col('legs', c)));
+    seg([k.s, k.el, k.wr], p(col('arms', c)));
     canvas.drawCircle(m(k.head), sc * .065, Paint()..color = c);
     if (equip) _equipment(canvas, pat, k, m, sc, lw, c);
   }
@@ -744,6 +769,159 @@ class _ExercisePictogramState extends State<ExercisePictogram> with SingleTicker
         ),
       ),
     );
+  }
+}
+
+// ═════════════════════ Animación de la técnica (ficha del ejercicio) ═════════════════════
+
+/// Animación con ritmo realista (ida, pausa, vuelta controlada, pausa), zonas que
+/// trabajan resaltadas, rótulo de la fase, contador de repeticiones y controles.
+class TechniqueAnimation extends StatefulWidget {
+  final ExerciseDef def;
+  final double height;
+  const TechniqueAnimation({super.key, required this.def, this.height = 230});
+  @override
+  State<TechniqueAnimation> createState() => _TechniqueAnimationState();
+}
+
+class _TechniqueAnimationState extends State<TechniqueAnimation> with SingleTickerProviderStateMixin {
+  late final AnimationController _c =
+      AnimationController(vsync: this, duration: const Duration(milliseconds: 3400));
+  bool _slow = false;
+  int _reps = 0;
+  double _last = 0;
+
+  @override
+  void initState() {
+    super.initState();
+    _c.addListener(() {
+      if (_c.value < _last) _reps++; // ha vuelto a empezar el ciclo
+      _last = _c.value;
+    });
+    _c.repeat();
+  }
+
+  @override
+  void dispose() {
+    _c.dispose();
+    super.dispose();
+  }
+
+  /// Posición (0 = inicio, 1 = final) y nombre de la fase para un instante del ciclo.
+  (double, String) _phase(double v, Pat pat) {
+    final ease = Curves.easeInOut.transform;
+    if (pat.hold) return (0, 'Mantén la posición');
+    if (v < .12) return (0, 'Posición inicial');
+    if (v < .45) return (ease((v - .12) / .33), _toEnd(pat));
+    if (v < .58) return (1, 'Pausa breve');
+    if (v < .92) return (1 - ease((v - .58) / .34), 'Vuelve despacio, con control');
+    return (0, 'Posición inicial');
+  }
+
+  String _toEnd(Pat pat) => widget.def.isCardio ? 'Movimiento' : 'Movimiento (con fuerza)';
+
+  void _setSpeed(bool slow) {
+    setState(() => _slow = slow);
+    final playing = _c.isAnimating;
+    _c.duration = Duration(milliseconds: slow ? 6800 : 3400);
+    if (playing) _c.repeat();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final d = widget.def;
+    final pat = patterns[d.pattern];
+    if (pat == null) {
+      return SizedBox(
+        height: widget.height,
+        child: Center(child: ExercisePictogram(def: d, size: widget.height * .8, animate: true)),
+      );
+    }
+    final regions = bodyRegions(d);
+    return Column(children: [
+      Container(
+        height: widget.height,
+        decoration: BoxDecoration(
+          color: cs.surfaceContainerHighest.withValues(alpha: .5),
+          borderRadius: BorderRadius.circular(20),
+        ),
+        child: AnimatedBuilder(
+          animation: _c,
+          builder: (c, _) {
+            final (t, label) = _phase(_c.value, pat);
+            return Stack(children: [
+              Positioned.fill(
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(12, 28, 12, 12),
+                  child: CustomPaint(
+                    painter: PictogramPainter(d.pattern, t, cs.onSurface,
+                        equipment: d.equipment, highlight: regions, accent: cs.primary),
+                  ),
+                ),
+              ),
+              Positioned(
+                left: 12,
+                top: 8,
+                right: 70,
+                child: Text(label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(fontWeight: FontWeight.bold, color: cs.primary)),
+              ),
+              if (!pat.hold)
+                Positioned(
+                  right: 12,
+                  top: 8,
+                  child: Text('Rep. ${_reps + 1}', style: TextStyle(fontSize: 12, color: cs.outline)),
+                ),
+            ]);
+          },
+        ),
+      ),
+      const SizedBox(height: 4),
+      Row(children: [
+        IconButton(
+          tooltip: _c.isAnimating ? 'Pausar' : 'Reproducir',
+          onPressed: () => setState(() => _c.isAnimating ? _c.stop() : _c.repeat()),
+          icon: Icon(_c.isAnimating ? Icons.pause_circle_outline : Icons.play_circle_outline),
+        ),
+        IconButton(
+          tooltip: 'Ver la posición inicial',
+          onPressed: () => setState(() {
+            _c.stop();
+            _c.value = .05;
+          }),
+          icon: const Icon(Icons.first_page),
+        ),
+        IconButton(
+          tooltip: 'Ver la posición final',
+          onPressed: () => setState(() {
+            _c.stop();
+            _c.value = .5;
+          }),
+          icon: const Icon(Icons.last_page),
+        ),
+        const Spacer(),
+        FilterChip(
+          avatar: const Icon(Icons.slow_motion_video, size: 16),
+          label: const Text('Lento'),
+          selected: _slow,
+          showCheckmark: false,
+          onSelected: _setSpeed,
+        ),
+      ]),
+      if (regions.isNotEmpty)
+        Text(
+          'En color: ${[
+            if (regions.contains('legs')) 'piernas',
+            if (regions.contains('arms')) 'brazos y hombros',
+            if (regions.contains('torso')) 'tronco',
+          ].join(', ')}, la zona que más trabaja.',
+          textAlign: TextAlign.center,
+          style: TextStyle(fontSize: 11, color: cs.outline),
+        ),
+    ]);
   }
 }
 

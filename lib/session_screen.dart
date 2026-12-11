@@ -6,6 +6,7 @@ import 'package:flutter/services.dart';
 import 'package:intl/intl.dart' show DateFormat;
 
 import 'analysis.dart';
+import 'cardio.dart';
 import 'designs_screen.dart';
 import 'exercise_library.dart';
 import 'pictogram.dart';
@@ -21,6 +22,7 @@ String _cap(String s) => s.isEmpty ? s : s[0].toUpperCase() + s.substring(1);
 ExerciseLog _fromDef(Store store, ExerciseDef d,
     {int sets = 3, PlanItem? plan}) {
   final last = store.lastSets(d.id);
+  if (d.isCardio) return cardioFromPlan(d.id, plan, last);
   final out = <SetLog>[];
   final n = d.isCardio ? 1 : sets;
   for (var i = 0; i < n; i++) {
@@ -716,8 +718,13 @@ class _ExerciseCardState extends State<_ExerciseCard> {
           Metric.pesoReps => '${s.weight == null ? '—' : fmtNum(s.weight!)} kg × ${s.reps ?? '—'}',
           Metric.reps => '${s.reps ?? '—'} reps',
           Metric.tiempo => fmtSecs(s.seconds ?? 0),
-          Metric.cardio => '${((s.seconds ?? 0) / 60).round()} min${(s.km ?? 0) > 0 ? ' · ${fmtNum(s.km!)} km' : ''}',
+          Metric.cardio => '',
         };
+    if (d.isCardio) {
+      final last = widget.store.lastCardio(widget.ex.exId);
+      final txt = last == null ? '' : cardioSummary(last);
+      return txt.isEmpty ? '' : 'Última vez: $txt';
+    }
     return 'Última vez: ${p.take(4).map(one).join('  ·  ')}';
   }
 
@@ -794,6 +801,12 @@ class _ExerciseCardState extends State<_ExerciseCard> {
               child: Text(prevText, style: TextStyle(fontSize: 12, color: cs.primary)),
             ),
           const SizedBox(height: 8),
+          if (d.isCardio)
+            CardioPanel(ex: ex, onSetDone: widget.onSetDone, onChanged: () {
+              setState(() {});
+              widget.onChanged();
+            })
+          else ...[
           Row(children: [
             const SizedBox(width: 36, child: Text('SERIE', style: TextStyle(fontSize: 10))),
             for (final l in labels)
@@ -845,12 +858,12 @@ class _ExerciseCardState extends State<_ExerciseCard> {
               label: const Text('Añadir serie'),
             ),
           ),
-          if (!d.isCardio)
             Padding(
               padding: const EdgeInsets.only(left: 12),
               child: Text('Descanso entre series: ${fmtSecs(ex.rest)}',
                   style: TextStyle(fontSize: 11, color: cs.outline)),
             ),
+          ],
         ]),
       ),
     );

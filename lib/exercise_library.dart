@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
 
 import 'analysis.dart';
+import 'exercise_guide.dart';
 import 'pictogram.dart';
 import 'store.dart';
 import 'workout.dart';
@@ -10,6 +11,7 @@ void showExerciseDetail(BuildContext context, Store store, ExerciseDef d) {
   final cs = Theme.of(context).colorScheme;
   final tip = patternTips[d.pattern] ??
       (d.custom ? 'Ejercicio creado por ti.' : 'Mantén una buena técnica y un movimiento controlado.');
+  final guide = guideFor(d);
   final hist = Analysis(store).byExercise[d.id];
   String? best;
   if (hist != null && hist.isNotEmpty) {
@@ -36,23 +38,21 @@ void showExerciseDetail(BuildContext context, Store store, ExerciseDef d) {
             if (d.equipment.isNotEmpty) d.equipment,
           ].join(' · '), style: TextStyle(color: cs.outline)),
           const SizedBox(height: 12),
-          Container(
-            height: 220,
-            decoration: BoxDecoration(
-              color: cs.surfaceContainerHighest.withValues(alpha: .5),
-              borderRadius: BorderRadius.circular(20),
-            ),
-            child: Center(child: ExercisePictogram(def: d, size: 200, animate: true)),
-          ),
-          Padding(
-            padding: const EdgeInsets.only(top: 6),
-            child: Text('La figura clara muestra el inicio y la tenue, el final del movimiento.',
-                textAlign: TextAlign.center, style: TextStyle(fontSize: 11, color: cs.outline)),
-          ),
-          const SizedBox(height: 16),
-          Text('Cómo se hace', style: TextStyle(color: cs.primary, fontWeight: FontWeight.bold)),
-          const SizedBox(height: 4),
-          Text(tip),
+          TechniqueAnimation(def: d),
+          const SizedBox(height: 12),
+          if (guide == null) ...[
+            Text('Cómo se hace', style: TextStyle(color: cs.primary, fontWeight: FontWeight.bold)),
+            const SizedBox(height: 4),
+            Text(tip),
+          ] else ...[
+            _GuideSection(Icons.accessibility_new, 'Posición inicial', [guide.setup]),
+            _GuideSection(Icons.format_list_numbered, 'Paso a paso', guide.steps, numbered: true),
+            _GuideSection(Icons.air, 'Respiración', [breathFor(d, guide)]),
+            _GuideSection(Icons.warning_amber_rounded, 'Errores frecuentes', guide.mistakes, warn: true),
+            if (guide.tip != null) _GuideSection(Icons.lightbulb_outline, 'Consejo', [guide.tip!]),
+          ],
+          if (equipmentNotes[d.equipment] != null)
+            _GuideSection(Icons.handyman_outlined, 'Material: ${d.equipment}', [equipmentNotes[d.equipment]!]),
           const SizedBox(height: 16),
           Text('Músculos que trabaja', style: TextStyle(color: cs.primary, fontWeight: FontWeight.bold)),
           const SizedBox(height: 8),
@@ -86,6 +86,43 @@ void showExerciseDetail(BuildContext context, Store store, ExerciseDef d) {
       ),
     ),
   );
+}
+
+/// Bloque de la guía (posición, pasos, errores…).
+class _GuideSection extends StatelessWidget {
+  final IconData icon;
+  final String title;
+  final List<String> lines;
+  final bool numbered, warn;
+  const _GuideSection(this.icon, this.title, this.lines, {this.numbered = false, this.warn = false});
+  @override
+  Widget build(BuildContext context) {
+    final cs = Theme.of(context).colorScheme;
+    final color = warn ? cs.error : cs.primary;
+    return Padding(
+      padding: const EdgeInsets.only(top: 12),
+      child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+        Row(children: [
+          Icon(icon, size: 18, color: color),
+          const SizedBox(width: 6),
+          Text(title, style: TextStyle(color: color, fontWeight: FontWeight.bold)),
+        ]),
+        const SizedBox(height: 4),
+        for (var i = 0; i < lines.length; i++)
+          Padding(
+            padding: const EdgeInsets.only(top: 3, left: 4),
+            child: Row(crossAxisAlignment: CrossAxisAlignment.start, children: [
+              SizedBox(
+                width: 22,
+                child: Text(numbered ? '${i + 1}.' : (lines.length > 1 ? '•' : ''),
+                    style: TextStyle(fontWeight: FontWeight.bold, color: color)),
+              ),
+              Expanded(child: Text(lines[i])),
+            ]),
+          ),
+      ]),
+    );
+  }
 }
 
 /// Biblioteca de ejercicios. Con [pick] devuelve los ejercicios elegidos.

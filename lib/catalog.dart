@@ -16,8 +16,9 @@ class CatalogEntry {
   final int qid; // elemento de Wikidata (0 si no se conoce)
   final int genres; // máscara de genres.dart
   final List<String> others; // otros títulos en castellano (España, Latinoamérica…)
+  final int pages; // libros: número de páginas si se conoce
   const CatalogEntry(this.kind, this.year, this.title, this.alt, this.creator,
-      {this.qid = 0, this.genres = 0, this.others = const []});
+      {this.qid = 0, this.genres = 0, this.others = const [], this.pages = 0});
 }
 
 /// Datos ya procesados (se preparan en otro hilo y se pasan sin copiar).
@@ -29,8 +30,9 @@ class _Data {
   final Uint16List enLen, esLen;
   final Uint8List kind;
   final Int32List genres;
+  final Int32List qids;
   _Data(this.raw, this.lineStart, this.lineEnd, this.keys, this.keyStart, this.enLen, this.esLen,
-      this.kind, this.genres);
+      this.kind, this.genres, this.qids);
 }
 
 int _kindCode(int c) => switch (c) {
@@ -46,7 +48,7 @@ Future<_Data> _buildInBackground(Uint8List bytes) => Isolate.run(() => _build(by
 const _kindByCode = [MediaKind.libro, MediaKind.pelicula, MediaKind.serie];
 
 _Data _build(Uint8List raw) {
-  final starts = <int>[], ends = <int>[], ks = <int>[], gs = <int>[], en = <int>[], es = <int>[];
+  final starts = <int>[], ends = <int>[], ks = <int>[], gs = <int>[], en = <int>[], es = <int>[], qs = <int>[];
   final keyStart = <int>[];
   final keys = StringBuffer();
   var keyLen = 0;
@@ -77,6 +79,7 @@ _Data _build(Uint8List raw) {
             en.add(nEn.length);
             es.add(nEs.length);
             gs.add(p.length > 6 ? int.tryParse(p[6]) ?? 0 : 0);
+            qs.add(p.length > 5 ? int.tryParse(p[5]) ?? 0 : 0);
           }
         }
       }
@@ -86,7 +89,7 @@ _Data _build(Uint8List raw) {
   keyStart.add(keyLen);
   return _Data(raw, Int32List.fromList(starts), Int32List.fromList(ends), keys.toString(),
       Int32List.fromList(keyStart), Uint16List.fromList(en), Uint16List.fromList(es),
-      Uint8List.fromList(ks), Int32List.fromList(gs));
+      Uint8List.fromList(ks), Int32List.fromList(gs), Int32List.fromList(qs));
 }
 
 /// Catálogo local (Wikidata, CC0): cientos de miles de películas, series y libros
@@ -149,6 +152,7 @@ class Catalog {
       qid: p.length > 5 ? int.tryParse(p[5]) ?? 0 : 0,
       genres: d.genres[i],
       others: p.length > 7 && p[7].isNotEmpty ? p[7].split(';') : const [],
+      pages: p.length > 8 ? int.tryParse(p[8]) ?? 0 : 0,
     );
   }
 
@@ -273,6 +277,30 @@ class Catalog {
     if (!ready) return const [];
     final l = _list(kind, genre);
     return [for (var i = offset; i < l.length && i < offset + limit; i++) entry(l[i])];
+  }
+
+  Int32List? _byQidOrder;
+
+  /// Título del catálogo con ese identificador de Wikidata (búsqueda binaria).
+  CatalogEntry? byQid(int qid) {
+    final d = _d;
+    if (d == null || qid <= 0) return null;
+    final order = _byQidOrder ??= () {
+      final idx = List<int>.generate(d.qids.length, (i) => i)..sort((a, b) => d.qids[a].compareTo(d.qids[b]));
+      return Int32List.fromList(idx);
+    }();
+    var lo = 0, hi = order.length - 1;
+    while (lo <= hi) {
+      final mid = (lo + hi) >> 1;
+      final v = d.qids[order[mid]];
+      if (v == qid) return entry(order[mid]);
+      if (v < qid) {
+        lo = mid + 1;
+      } else {
+        hi = mid - 1;
+      }
+    }
+    return null;
   }
 
   /// Busca un título concreto (para completar los que se apuntaron sin datos del catálogo).

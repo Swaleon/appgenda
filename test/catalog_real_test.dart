@@ -22,10 +22,10 @@ void main() {
     // ignore: avoid_print
     print('Catálogo: ${c.size} títulos (películas ${c.sizeOf(MediaKind.pelicula)}, '
         'series ${c.sizeOf(MediaKind.serie)}, libros ${c.sizeOf(MediaKind.libro)}); carga $loadMs ms');
-    expect(c.size, greaterThan(300000));
-    expect(c.sizeOf(MediaKind.pelicula), greaterThan(250000));
-    expect(c.sizeOf(MediaKind.serie), greaterThan(50000));
-    expect(c.sizeOf(MediaKind.libro), greaterThan(20000));
+    expect(c.size, greaterThan(600000));
+    expect(c.sizeOf(MediaKind.pelicula), greaterThan(330000));
+    expect(c.sizeOf(MediaKind.serie), greaterThan(70000));
+    expect(c.sizeOf(MediaKind.libro), greaterThan(150000));
   });
 
   String? find(String q, MediaKind kind, {String? contains}) {
