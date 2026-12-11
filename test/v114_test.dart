@@ -201,6 +201,26 @@ void main() {
       expect(r2.already, rows.length - (rows.length - r.added - r.already));
     });
 
+    test('reimportar completa las que entraron sin ficha, sin duplicar', () async {
+      final s = await _store();
+      final cat = Catalog();
+      await cat.loadFromString('f\t2007\tAtonement\tExpiación, más allá de la pasión\tJoe Wright\t217010\t80\n');
+      final r1 = await importRows(s, const [ImportRow('Expiación', year: 2007, starred: true)], bundledListName, catalog: cat);
+      expect(r1.added, 1);
+      expect(s.media.single.qid, 0);
+      final r2 = await importRows(s, const [ImportRow('Expiación', year: 2007, qid: 217010)], bundledListName, catalog: cat);
+      expect(r2.added, 0);
+      expect(r2.completed, 1);
+      final m = s.media.single;
+      expect(m.qid, 217010);
+      expect(m.creator, 'Joe Wright');
+      expect(m.title, 'Expiación');
+      expect(m.starred, isTrue);
+      final r3 = await importRows(s, const [ImportRow('Expiación', year: 2007, qid: 217010)], bundledListName, catalog: cat);
+      expect(r3.completed, 0);
+      expect(s.media.length, 1);
+    });
+
     test('lee tu Excel original (si está en el equipo)', () {
       final f = File('C:/Users/HÉCTOR/.claude/uploads/5bcd18d8-6d7e-488d-bfa3-4b219243d358/dd695663-Mis_1000_pel_culas_pendientes.xlsx');
       if (!f.existsSync()) return;

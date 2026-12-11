@@ -27,7 +27,10 @@ class ImportRow {
 
 class ImportResult {
   final int added, already, linked;
-  const ImportResult(this.added, this.already, this.linked);
+
+  /// Ya estaban pero sin ficha, y ahora se han enlazado al catálogo.
+  final int completed;
+  const ImportResult(this.added, this.already, this.linked, [this.completed = 0]);
 }
 
 /// Nombre de la lista incluida en la app.
@@ -284,13 +287,28 @@ Future<ImportResult> importRows(Store store, List<ImportRow> rows, String listNa
   var added = 0, already = 0, linked = 0;
   final byQid = {for (final m in store.media) if (m.qid > 0) m.qid: m};
   final news = <MediaItem>[];
+  final updated = <MediaItem>[];
   for (final r in rows) {
     CatalogEntry? e;
     if (r.qid > 0) e = cat.byQid(r.qid);
     e ??= cat.match(r.kind, r.title, r.year);
     final qid = e?.qid ?? r.qid;
-    if ((qid > 0 && byQid.containsKey(qid)) || store.findMedia(r.kind, r.title, r.year) != null) {
+    final existing = (qid > 0 ? byQid[qid] : null) ?? store.findMedia(r.kind, r.title, r.year);
+    if (existing != null) {
       already++;
+      // Si se importó sin ficha y ahora sí se encuentra, se completa sin duplicarla.
+      if (existing.qid == 0 && qid > 0 && e != null && !byQid.containsKey(qid)) {
+        existing.qid = qid;
+        if (existing.creator.isEmpty) existing.creator = e.creator;
+        if (existing.altTitle.isEmpty) {
+          existing.altTitle = normalizeText(e.title) != normalizeText(existing.title) ? e.title : e.alt;
+        }
+        if (existing.year == null) existing.year = e.year;
+        if (existing.genres == 0) existing.genres = e.genres;
+        if (existing.pages == 0) existing.pages = e.pages;
+        byQid[qid] = existing;
+        updated.add(existing);
+      }
       continue;
     }
     if (qid > 0) linked++;
@@ -319,8 +337,8 @@ Future<ImportResult> importRows(Store store, List<ImportRow> rows, String listNa
     if (qid > 0) byQid[qid] = item;
     added++;
   }
-  await store.saveMediaBatch(news);
-  return ImportResult(added, already, linked);
+  await store.saveMediaBatch([...updated, ...news]);
+  return ImportResult(added, already, linked, updated.length);
 }
 
 /// Hoja para importar una lista: la incluida (tu Excel) o un archivo Excel/CSV.
@@ -340,7 +358,7 @@ Future<void> showImportSheet(BuildContext context, Store store) async {
           leading: Icon(Icons.local_movies, color: cs.primary),
           title: const Text(bundledListName),
           subtitle: Text(alreadyBundled
-              ? 'Ya importada. Volver a importarla solo añade las que falten.'
+              ? 'Ya importada. Volver a importarla añade las que falten y completa las que no tenían ficha.'
               : '1.000 películas de tu Excel, por géneros, con las que marcaste destacadas.'),
           onTap: () => Navigator.pop(c, 'bundled'),
         ),
@@ -394,6 +412,7 @@ Future<void> showImportSheet(BuildContext context, Store store) async {
     ..showSnackBar(SnackBar(
       duration: const Duration(seconds: 6),
       content: Text('«$listName»: ${r.added} añadidas a Pendientes'
-          '${r.already > 0 ? ', ${r.already} ya estaban' : ''}.'),
+          '${r.already > 0 ? ', ${r.already} ya estaban' : ''}'
+          '${r.completed > 0 ? ' (${r.completed} completadas con su ficha)' : ''}.'),
     ));
 }
