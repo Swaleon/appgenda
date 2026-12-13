@@ -12,6 +12,7 @@ import 'ocio_add.dart';
 import 'media_import.dart';
 import 'ocio_settings.dart';
 import 'ocio_widgets.dart';
+import 'recommended.dart';
 import 'store.dart';
 
 /// Marca un título como terminado pidiendo la valoración (se puede saltar).
@@ -91,6 +92,15 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
     super.initState();
     // prepara el catálogo en segundo plano para que el buscador responda al instante
     WidgetsBinding.instance.addPostFrameCallback((_) async {
+      // la lista del Excel ya no va en tus pendientes: está en «Recomendadas»
+      final moved = await store.dropUntouchedFromList(bundledListName);
+      if (moved > 0 && mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+          content: Text('Tu lista de películas está ahora en la pestaña «Recomendadas» '
+              '($moved quitadas de Pendientes; las que habías tocado se quedan).'),
+          duration: const Duration(seconds: 6),
+        ));
+      }
       await Catalog.instance.load();
       _backfill();
     });
@@ -100,11 +110,20 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
   Future<void> _backfill() async {
     if (_backfilled || !Catalog.instance.ready) return;
     _backfilled = store.onlineSearch;
-    for (final m in List.of(store.media)) {
-      if (!mounted) return;
+    // Poco a poco y sin insistir: pedir cientos de carátulas seguidas hace que Wikipedia
+    // bloquee la conexión un rato y entonces no carga ninguna.
+    final svc = MediaInfoService.instance;
+    final todo = List.of(store.media)..sort((a, b) => b.added.compareTo(a.added));
+    var budget = 25;
+    for (final m in todo) {
+      if (!mounted || budget <= 0) return;
       if (m.qid != 0 && m.cover != null && m.synopsis.isNotEmpty) continue;
       if (m.qid != 0 && !store.onlineSearch) continue;
+      if (m.qid == 0 && m.source == 'lista') continue;
+      if (store.onlineSearch && svc.paused) return;
+      budget--;
       await enrichMedia(store, m);
+      await Future<void>.delayed(const Duration(milliseconds: 400));
     }
   }
 
@@ -216,7 +235,7 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
     final names = store.recommenders;
     final companions = store.companions;
     final importedLists = <String>{for (final m in store.media) if (m.list.isNotEmpty) m.list}.toList()..sort();
-    const tabNames = ['Pendientes', 'En curso', 'Terminados', 'Ranking'];
+    const tabNames = ['Pendientes', 'En curso', 'Terminados', 'Ranking', 'Recomendadas'];
     var genresUsed = 0;
     for (final m in store.media) {
       genresUsed |= m.genres;
@@ -416,9 +435,9 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
               ),
             ),
           ),
-        // Pendientes | En curso | Terminados | Ranking
+        // Pendientes | En curso | Terminados | Ranking | Recomendadas
         Row(children: [
-          for (var i = 0; i < 4; i++)
+          for (var i = 0; i < tabNames.length; i++)
             Expanded(
               child: InkWell(
                 onTap: () => _inner.animateToPage(i,
@@ -442,7 +461,9 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
                     ),
                     i == 3
                         ? Icon(Icons.emoji_events_outlined, size: 15, color: _page == 3 ? cs.primary : cs.outline)
-                        : Text('${lists[i].length}', style: TextStyle(fontSize: 12, color: cs.outline)),
+                        : i == 4
+                            ? Icon(Icons.recommend_outlined, size: 15, color: _page == 4 ? cs.primary : cs.outline)
+                            : Text('${lists[i].length}', style: TextStyle(fontSize: 12, color: cs.outline)),
                   ]),
                 ),
               ),
@@ -473,6 +494,7 @@ class OcioTabState extends State<OcioTab> with AutomaticKeepAliveClientMixin {
                   onOpen: _open,
                   onActions: _actions,
                 ),
+                RecommendedList(store: store, kind: _kind),
               ],
             ),
           ),

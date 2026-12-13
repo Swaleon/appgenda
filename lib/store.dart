@@ -148,6 +148,32 @@ class Store extends ChangeNotifier {
     await _commit(reschedule: false);
   }
 
+  /// Quita de tu lista los títulos importados de [listName] que no has tocado
+  /// (pendientes, sin nota, opinión, progreso ni compañía). Los demás se quedan.
+  Future<int> dropUntouchedFromList(String listName) async {
+    bool untouched(MediaItem m) =>
+        m.list == listName &&
+        m.status == MediaStatus.pendiente &&
+        m.rating == 0 &&
+        m.review.isEmpty &&
+        m.recommendedBy.isEmpty &&
+        m.progress.isEmpty &&
+        m.company == 0 &&
+        m.page == 0;
+    final gone = media.where(untouched).toList();
+    if (gone.isEmpty) return 0;
+    for (final m in gone) {
+      if (m.cover != null) {
+        try {
+          File(coverPath(m.cover!)).deleteSync();
+        } catch (_) {}
+      }
+    }
+    media.removeWhere(untouched);
+    await _commit(reschedule: false);
+    return gone.length;
+  }
+
   Future<void> deleteMedia(MediaItem m) async {
     media.removeWhere((x) => x.id == m.id);
     await _commit(reschedule: false);

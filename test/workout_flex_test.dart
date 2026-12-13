@@ -147,9 +147,9 @@ void main() {
     ));
     await _settle(t);
 
-    // la tarjeta de la semana lo muestra (mañana)
+    // la tarjeta de la semana lo muestra (mañana), salvo en domingo: mañana ya es otra semana
     expect(find.text('Tu semana'), findsOneWidget);
-    expect(find.text('Piernas'), findsWidgets);
+    if (tomorrow.weekday != DateTime.monday) expect(find.text('Piernas'), findsWidgets);
 
     await t.tap(find.text('Empezar entrenamiento'));
     await _settle(t);

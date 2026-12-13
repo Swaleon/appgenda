@@ -48,10 +48,31 @@ class MediaInfoService {
   final List<Completer<void>> _waiting = [];
   String tmdbKey = '';
 
+  /// Tras un error de red o un bloqueo por exceso de peticiones se deja de pedir un rato.
+  bool get paused => DateTime.now().isBefore(_pauseUntil);
+  void _pause() => _pauseUntil = DateTime.now().add(const Duration(seconds: 90));
+
+  /// Respuesta de la API: un error dentro del JSON también cuenta como fallo (no como «no hay»).
+  Map<String, dynamic> _json(String body) {
+    final j = jsonDecode(body) as Map<String, dynamic>;
+    if (j['error'] != null) throw OnlineException('${(j['error'] as Map?)?['code'] ?? 'error'}');
+    return j;
+  }
+
   Future<Directory> _cache() => _dir ??= () async {
         final base = await _cacheDirFn();
         final d = Directory('${base.path}/ocio_cache');
         await d.create(recursive: true);
+        // 1.14.2: borra los «sin carátula» guardados antes, que pudieron deberse a un bloqueo
+        try {
+          final mark = File('${d.path}/.v2');
+          if (!mark.existsSync()) {
+            for (final f in d.listSync()) {
+              if (f is File && f.path.endsWith('.none')) f.deleteSync();
+            }
+            mark.writeAsStringSync('');
+          }
+        } catch (_) {}
         unawaited(_prune(d));
         return d;
       }();
@@ -158,7 +179,7 @@ class MediaInfoService {
       }
     } catch (_) {
       // sin conexión o servicio caído: se reintentará dentro de un rato
-      _pauseUntil = DateTime.now().add(const Duration(seconds: 30));
+      _pause();
       for (final q in batch.keys) {
         _fail(q);
       }
@@ -209,13 +230,13 @@ class MediaInfoService {
     final todo = qids.where((q) => !_links.containsKey(q)).toList();
     for (var i = 0; i < todo.length; i += 50) {
       final chunk = todo.sublist(i, (i + 50).clamp(0, todo.length));
-      final j = jsonDecode(await _fetch(Uri.https('www.wikidata.org', '/w/api.php', {
+      final j = _json(await _fetch(Uri.https('www.wikidata.org', '/w/api.php', {
         'action': 'wbgetentities',
         'ids': chunk.map((q) => 'Q$q').join('|'),
         'props': 'sitelinks',
         'sitefilter': 'eswiki|enwiki',
         'format': 'json',
-      }))) as Map<String, dynamic>;
+      })));
       final ents = (j['entities'] as Map?)?.cast<String, dynamic>() ?? const {};
       for (final q in chunk) {
         final links = ((ents['Q$q'] as Map?)?['sitelinks'] as Map?) ?? const {};
@@ -229,7 +250,7 @@ class MediaInfoService {
   Future<Map<int, String>> _pageImages(String lang, Map<String, int> titles) async {
     final out = <int, String>{};
     if (titles.isEmpty) return out;
-    final j = jsonDecode(await _fetch(Uri.https('$lang.wikipedia.org', '/w/api.php', {
+    final j = _json(await _fetch(Uri.https('$lang.wikipedia.org', '/w/api.php', {
       'action': 'query',
       'prop': 'pageimages',
       'piprop': 'thumbnail',
@@ -240,7 +261,7 @@ class MediaInfoService {
       'titles': titles.keys.join('|'),
       'format': 'json',
       'formatversion': '2',
-    }))) as Map<String, dynamic>;
+    })));
     final query = (j['query'] as Map?) ?? const {};
     final rename = <String, String>{};
     for (final k in ['normalized', 'redirects']) {
@@ -302,6 +323,7 @@ class MediaInfoService {
     try {
       if (f.existsSync()) return MediaInfo.fromJson(jsonDecode(f.readAsStringSync()) as Map<String, dynamic>);
     } catch (_) {}
+    if (paused) return null;
     MediaInfo? result;
     try {
       final key = tmdbKey.trim();
@@ -331,6 +353,7 @@ class MediaInfoService {
         }
       }
     } on OnlineException {
+      _pause();
       return null;
     } catch (_) {
       return null;
@@ -342,7 +365,7 @@ class MediaInfoService {
   }
 
   Future<String?> _extract(String lang, String title) async {
-    final j = jsonDecode(await _fetch(Uri.https('$lang.wikipedia.org', '/w/api.php', {
+    final j = _json(await _fetch(Uri.https('$lang.wikipedia.org', '/w/api.php', {
       'action': 'query',
       'prop': 'extracts',
       'explaintext': '1',
@@ -351,7 +374,7 @@ class MediaInfoService {
       'titles': title,
       'format': 'json',
       'formatversion': '2',
-    }))) as Map<String, dynamic>;
+    })));
     final pages = ((j['query'] as Map?)?['pages'] as List?) ?? const [];
     if (pages.isEmpty) return null;
     return (pages.first as Map)['extract'] as String?;

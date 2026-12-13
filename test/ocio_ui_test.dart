@@ -3,6 +3,7 @@ import 'dart:io';
 
 import 'package:appgenda/catalog.dart';
 import 'package:appgenda/media.dart';
+import 'package:appgenda/media_import.dart';
 import 'package:appgenda/media_info.dart';
 import 'package:appgenda/ocio_add.dart';
 import 'package:appgenda/ocio_screen.dart';
@@ -312,6 +313,8 @@ void main() {
     expect(outer.page, closeTo(1, .02), reason: 'paso 3');
     await swipe(-300); // Terminados → Ranking
     expect(outer.page, closeTo(1, .02), reason: 'paso 3b');
+    await swipe(-300); // Ranking → Recomendadas
+    expect(outer.page, closeTo(1, .02), reason: 'paso 3c');
     await swipe(-300); // se acaba Ocio → pestaña siguiente
     expect(outer.page, closeTo(2, .02), reason: 'paso 4');
     expect(find.text('Pestaña siguiente'), findsOneWidget);
@@ -322,12 +325,54 @@ void main() {
     expect(outer.page, closeTo(1, .02), reason: 'paso 5');
     // deja que la pestaña termine de asentarse antes del siguiente gesto
     await t.pumpAndSettle(const Duration(milliseconds: 100), EnginePhase.sendSemanticsUpdate, const Duration(seconds: 5));
+    await swipe(300); // Recomendadas → Ranking
     await swipe(300); // Ranking → Terminados
     await swipe(300); // Terminados → En curso
     await swipe(300); // En curso → Pendientes
     expect(outer.page, closeTo(1, .02), reason: 'paso 6');
     await swipe(300); // primera sección → pestaña anterior
     expect(outer.page, closeTo(0, .02), reason: 'paso 7');
+  });
+
+  testWidgets('Recomendadas: la lista del Excel va aparte, se busca, se añade y sale de Pendientes', (t) async {
+    final store = await _setup(t);
+    // como si se hubiera importado en la 1.14: una sin tocar y otra ya valorada
+    await t.runAsync(() => importRows(
+        store,
+        const [ImportRow('Cinema Paradiso', year: 1988, tag: 'Drama'), ImportRow('Gran Torino', year: 2008, tag: 'Drama')],
+        bundledListName));
+    store.media.firstWhere((m) => m.title == 'Gran Torino').rating = 8;
+    expect(store.media.length, 2);
+    final outer = PageController();
+    await t.pumpWidget(_app(Scaffold(
+        body: PageView(controller: outer, children: [OcioTab(store: store, outer: outer)]))));
+    for (var i = 0; i < 30 && store.media.length > 1; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(store.media.map((m) => m.title), ['Gran Torino'], reason: 'la que no se tocó sale de Pendientes');
+    expect(find.textContaining('Recomendadas'), findsWidgets);
+
+    await t.tap(find.text('Recomendadas'));
+    for (var i = 0; i < 40 && find.textContaining('películas recomendadas').evaluate().isEmpty; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    expect(find.textContaining('1000 películas recomendadas'), findsOneWidget);
+    await t.enterText(find.widgetWithText(TextField, 'Buscar en las recomendadas'), 'cinema paradiso');
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.text('Cinema Paradiso'), findsOneWidget);
+    await t.tap(find.byTooltip('Añadir a pendientes'));
+    for (var i = 0; i < 30 && store.media.length < 2; i++) {
+      await t.runAsync(() => Future<void>.delayed(const Duration(milliseconds: 50)));
+      await t.pump(const Duration(milliseconds: 100));
+    }
+    final added = store.media.firstWhere((m) => m.title == 'Cinema Paradiso');
+    expect(added.status, MediaStatus.pendiente);
+    expect(added.list, isEmpty, reason: 'añadida a mano: no vuelve a quitarse');
+    await t.pump(const Duration(milliseconds: 300));
+    expect(find.byTooltip('Añadir a pendientes'), findsNothing);
+    await t.pump(const Duration(seconds: 7));
   });
 
   testWidgets('Ranking: ordena lo terminado por nota, con empates y filtro por género', (t) async {

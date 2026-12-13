@@ -31,8 +31,9 @@ class _Data {
   final Uint8List kind;
   final Int32List genres;
   final Int32List qids;
+  final Int32List qidOrder; // índices ordenados por qid (para byQid)
   _Data(this.raw, this.lineStart, this.lineEnd, this.keys, this.keyStart, this.enLen, this.esLen,
-      this.kind, this.genres, this.qids);
+      this.kind, this.genres, this.qids, this.qidOrder);
 }
 
 int _kindCode(int c) => switch (c) {
@@ -87,9 +88,10 @@ _Data _build(Uint8List raw) {
     s = e + 1;
   }
   keyStart.add(keyLen);
+  final order = List<int>.generate(qs.length, (i) => i)..sort((a, b) => qs[a].compareTo(qs[b]));
   return _Data(raw, Int32List.fromList(starts), Int32List.fromList(ends), keys.toString(),
       Int32List.fromList(keyStart), Uint16List.fromList(en), Uint16List.fromList(es),
-      Uint8List.fromList(ks), Int32List.fromList(gs), Int32List.fromList(qs));
+      Uint8List.fromList(ks), Int32List.fromList(gs), Int32List.fromList(qs), Int32List.fromList(order));
 }
 
 /// Catálogo local (Wikidata, CC0): cientos de miles de películas, series y libros
@@ -279,16 +281,11 @@ class Catalog {
     return [for (var i = offset; i < l.length && i < offset + limit; i++) entry(l[i])];
   }
 
-  Int32List? _byQidOrder;
-
   /// Título del catálogo con ese identificador de Wikidata (búsqueda binaria).
   CatalogEntry? byQid(int qid) {
     final d = _d;
     if (d == null || qid <= 0) return null;
-    final order = _byQidOrder ??= () {
-      final idx = List<int>.generate(d.qids.length, (i) => i)..sort((a, b) => d.qids[a].compareTo(d.qids[b]));
-      return Int32List.fromList(idx);
-    }();
+    final order = d.qidOrder;
     var lo = 0, hi = order.length - 1;
     while (lo <= hi) {
       final mid = (lo + hi) >> 1;

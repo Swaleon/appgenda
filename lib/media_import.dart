@@ -341,10 +341,8 @@ Future<ImportResult> importRows(Store store, List<ImportRow> rows, String listNa
   return ImportResult(added, already, linked, updated.length);
 }
 
-/// Hoja para importar una lista: la incluida (tu Excel) o un archivo Excel/CSV.
+/// Hoja para importar una lista desde un archivo Excel/CSV (la de tu Excel está en «Recomendadas»).
 Future<void> showImportSheet(BuildContext context, Store store) async {
-  final cs = Theme.of(context).colorScheme;
-  final alreadyBundled = store.media.any((m) => m.list == bundledListName);
   final choice = await showModalBottomSheet<String>(
     context: context,
     showDragHandle: true,
@@ -353,14 +351,6 @@ Future<void> showImportSheet(BuildContext context, Store store) async {
         Padding(
           padding: const EdgeInsets.fromLTRB(24, 0, 24, 8),
           child: Text('Importar una lista', style: Theme.of(c).textTheme.titleMedium),
-        ),
-        ListTile(
-          leading: Icon(Icons.local_movies, color: cs.primary),
-          title: const Text(bundledListName),
-          subtitle: Text(alreadyBundled
-              ? 'Ya importada. Volver a importarla añade las que falten y completa las que no tenían ficha.'
-              : '1.000 películas de tu Excel, por géneros, con las que marcaste destacadas.'),
-          onTap: () => Navigator.pop(c, 'bundled'),
         ),
         ListTile(
           leading: const Icon(Icons.upload_file),
@@ -376,19 +366,14 @@ Future<void> showImportSheet(BuildContext context, Store store) async {
   List<ImportRow> rows;
   String listName;
   try {
-    if (choice == 'bundled') {
-      rows = await loadBundledList();
-      listName = bundledListName;
-    } else {
-      final f = await FilePicker.pickFile(type: FileType.any);
-      if (f == null) return;
-      final bytes = await f.readAsBytes();
-      final name = f.name;
-      listName = name.replaceAll(RegExp(r'\.(xlsx|csv|txt)$', caseSensitive: false), '');
-      rows = name.toLowerCase().endsWith('.xlsx')
-          ? rowsFromSheets(readXlsx(bytes))
-          : rowsFromCsv(utf8.decode(bytes, allowMalformed: true), listName);
-    }
+    final f = await FilePicker.pickFile(type: FileType.any);
+    if (f == null) return;
+    final bytes = await f.readAsBytes();
+    final name = f.name;
+    listName = name.replaceAll(RegExp(r'\.(xlsx|csv|txt)$', caseSensitive: false), '');
+    rows = name.toLowerCase().endsWith('.xlsx')
+        ? rowsFromSheets(readXlsx(bytes))
+        : rowsFromCsv(utf8.decode(bytes, allowMalformed: true), listName);
   } catch (_) {
     messenger.showSnackBar(const SnackBar(content: Text('No se pudo leer el archivo. ¿Es un Excel (.xlsx) o un CSV?')));
     return;
